@@ -1,0 +1,110 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nebula-of-deceit"
+version = "0.1.0"
+dependencies = [
+  "aiosqlite",
+  "fastapi",
+  "pydantic",
+  "uvicorn",
+  "openai",
+]
+requires-python = ">=3.10"
+authors = [
+  {name = "Moonshine4002", email = "moonshine2004@163.com"},
+]
+maintainers = [
+  {name = "Moonshine4002", email = "moonshine2004@163.com"},
+]
+description = """\
+"Nebula of Deceit" is a social deduction game set on a doomed space station, \
+where a deadly consciousness-parasite lurks among the crew.\
+"""
+readme = "README.md"
+license = { text = "MIT" }
+license-files = ["LICEN[CS]E*"]
+keywords = ["Game", "AIGC", "RESTful", "Database"]
+classifiers = [
+  "Development Status :: 1 - Planning",
+  "Programming Language :: Python",
+]
+
+[project.optional-dependencies]
+gui = [
+  "PySide6",
+  "httpx",
+]
+dev = [
+  "build",
+  "mypy",
+  "blue",
+]
+build-exe = [
+  "nuitka",
+  "hatch",
+]
+
+[project.urls]
+Homepage = "https://example.com"
+Documentation = "https://github.com/Moonshine4002/nebula-of-deceit/wiki"
+Repository = "https://github.com/Moonshine4002/nebula-of-deceit.git"
+"Bug Tracker" = "https://github.com/Moonshine4002/nebula-of-deceit/issues"
+Changelog = "https://github.com/Moonshine4002/nebula-of-deceit/blob/main/CHANGELOG.md"
+
+[project.scripts]
+nebula-server = "nebula_of_deceit.server:run_server"
+
+[project.gui-scripts]
+nebula-client = "nebula_of_deceit.client:run_client"
+
+[tool.hatch.envs.build-exe]
+features = ["gui"]
+dependencies = [
+  "nuitka",
+  "pyinstaller",
+]
+
+scripts.build-server = "hatch run build-exe:build-nuitka-server"
+scripts.build-client = "hatch run build-exe:build-nuitka-client"
+
+scripts.build-nuitka-server = """python -m nuitka \
+  --standalone \
+  --onefile \
+  --include-package=nebula_of_deceit.common \
+  --include-package=nebula_of_deceit.server \
+  --output-filename=nebula-server \
+  --output-dir=nuitka \
+  server.py \
+"""
+scripts.build-nuitka-client = """python -m nuitka \
+  --standalone \
+  --onefile \
+  --include-package=nebula_of_deceit.common \
+  --include-package=nebula_of_deceit.client \
+  --output-filename=nebula-client \
+  --output-dir=nuitka \
+  --enable-plugin=pyside6 \
+  --windows-console-mode=disable \
+  client.py \
+"""
+
+scripts.build-pyinstaller-server = """pyinstaller \
+  -F \
+  --name=nebula-server \
+  --distpath=pyinstaller/dist \
+  --workpath=pyinstaller/build \
+  --specpath=pyinstaller \
+  server.py \
+"""
+scripts.build-pyinstaller-client = """pyinstaller \
+  -F \
+  --name=nebula-client \
+  --distpath=pyinstaller/dist \
+  --workpath=pyinstaller/build \
+  --specpath=pyinstaller \
+  --windowed \
+  client.py \
+"""

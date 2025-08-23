@@ -1,0 +1,53 @@
+import asyncio
+import importlib
+
+from . import protocol
+
+
+class Game:
+    ROUNDS = 4
+    state: protocol.GameState
+    rooms: list[protocol.Room]
+    players: list[protocol.Player]
+    quarantiners: list[protocol.Player]
+
+    def __init__(self) -> None:
+        self.load_mod('vanilla')
+
+    def load_mod(self, mod_name: str) -> None:
+        mod = importlib.import_module(f'..mod.{mod_name}', __package__)
+        mod.load_mod(self)
+
+    async def loop_action(self) -> None:
+        coros = [player.action() for player in self.players]
+        await asyncio.gather(*coros)
+
+    async def loop_verdict(self) -> None:
+        coros = [player.verdict() for player in self.players]
+        await asyncio.gather(*coros)
+
+    async def loop_meeting(self) -> None:
+        coros = [player.speech() for player in self.players]
+        await asyncio.gather(*coros)
+        coros = [player.nominate() for player in self.players]
+        await asyncio.gather(*coros)
+        coros = [player.vote() for player in self.players]
+        await asyncio.gather(*coros)
+        for target in self.quarantiners:
+            coros = [source.release(target) for source in self.players]
+            await asyncio.gather(*coros)
+
+    async def loop(self) -> None:
+        for i in range(self.ROUNDS):
+            await self.loop_action()
+            await self.loop_verdict()
+        await self.loop_meeting()
+
+    async def loops(self) -> None:
+        while not self.state:
+            await self.loop()
+
+
+def run():
+    game = Game()
+    asyncio.run(game.loops())

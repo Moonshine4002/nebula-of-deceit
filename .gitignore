@@ -1,0 +1,15 @@
+# cache
+__pycache__/
+
+# log
+log/
+
+# bin
+nuitka/
+pyinstaller/
+
+# database
+data.db
+
+# config
+config.toml
