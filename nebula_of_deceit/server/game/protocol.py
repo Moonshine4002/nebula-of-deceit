@@ -41,6 +41,8 @@ class Player(Protocol):
 
 class Game(Protocol):
     ROUNDS: int
+    RULE: str
+
     state: GameState
     rooms: list[Room]
     players: list[Player]

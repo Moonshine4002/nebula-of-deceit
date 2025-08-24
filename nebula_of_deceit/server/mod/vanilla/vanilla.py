@@ -25,6 +25,7 @@ class Progress:
 
 @dataclass
 class GameState:
+    game: protocol.Game
     rp: Progress = field(default_factory=lambda: Progress(0.5))
     pp: Progress = field(default_factory=Progress)
 
@@ -38,26 +39,12 @@ class GameState:
 
 @dataclass
 class Room:
+    game: protocol.Game
     name: str
     connections: list[protocol.Room] = field(default_factory=list)
     allowed_skills: list[str] = field(default_factory=list)
     forbidden_skills: list[str] = field(default_factory=list)
     passive_skills: list[str] = field(default_factory=list)
-
-
-dorms = Room('dorms')
-command = Room('command')
-lab = Room('Lab')
-medbay = Room('medbay')
-engine = Room('engine')
-vents = Room('vents')
-dorms.connections = [command]
-command.connections = [dorms, lab, medbay]
-lab.connections = [command, engine]
-medbay.connections = [command]
-engine.connections = [lab]
-vents.connections = [command, lab, medbay, engine]
-rooms: list[protocol.Room] = [dorms, command, lab, medbay, engine, vents]
 
 
 @dataclass
@@ -75,6 +62,7 @@ class AP:
 
 @dataclass
 class Player:
+    game: protocol.Game
     name: str
     room: protocol.Room
     general_skills: list[str] = field(default_factory=list)
@@ -112,42 +100,52 @@ class Player:
         ...
 
 
-general_skills = ['rest', 'move', 'broadcast', 'whisper', 'boost', 'sabotage', 'escape']
-captain = Player('captain', dorms, copy(general_skills), ['last_command'], [])
-engineer = Player('engineer', dorms, copy(general_skills), ['repair'], [])
-scientist = Player('scientist', dorms, copy(general_skills), ['program'], [])
-supervisor = Player('supervisor', dorms, copy(general_skills), ['inspect'], [])
-medic = Player('medic', dorms, copy(general_skills), ['purge'], [])
-operator = Player('operator', dorms, copy(general_skills), ['announce'], [])
-source = Player('source', dorms, copy(general_skills), ['assimilate'], [])
-deceiver = Player('deceiver', dorms, copy(general_skills), ['falsify'], [])
-saboteur = Player('saboteur', dorms, copy(general_skills), ['overload'], [])
-ai = Player(
-    'ai', dorms, copy(general_skills), ['lockdown'], ['awareness', 'firewall', 'immune']
-)
-survivor = Player('survivor', dorms, copy(general_skills), ['last_stand'], [])
-redeemer = Player('redeemer', dorms, copy(general_skills), ['dying_truth'], [])
-captain.general_skills.remove('escape')
-
-players: list[protocol.Player] = [
-    captain,
-    engineer,
-    scientist,
-    supervisor,
-    medic,
-    operator,
-    source,
-    deceiver,
-    saboteur,
-    ai,
-    survivor,
-    redeemer,
-]
-
-game_state = GameState()
-
-
 def load_mod(game: protocol.Game) -> None:
+    dorms = Room(game, 'dorms')
+    command = Room(game, 'command')
+    lab = Room(game, 'Lab')
+    medbay = Room(game, 'medbay')
+    engine = Room(game, 'engine')
+    vents = Room(game, 'vents')
+    dorms.connections = [command]
+    command.connections = [dorms, lab, medbay]
+    lab.connections = [command, engine]
+    medbay.connections = [command]
+    engine.connections = [lab]
+    vents.connections = [command, lab, medbay, engine]
+    rooms: list[protocol.Room] = [dorms, command, lab, medbay, engine, vents]
+
+    general_skills = ['rest', 'move', 'broadcast', 'whisper', 'boost', 'sabotage', 'escape']
+    captain = Player(game, 'captain', dorms, copy(general_skills), ['final_command'], [])
+    captain.general_skills.remove('escape')
+    engineer = Player(game, 'engineer', dorms, copy(general_skills), ['repair'], [])
+    scientist = Player(game, 'scientist', dorms, copy(general_skills), ['program'], [])
+    supervisor = Player(game, 'supervisor', dorms, copy(general_skills), ['inspect'], [])
+    medic = Player(game, 'medic', dorms, copy(general_skills), ['purge'], [])
+    operator = Player(game, 'operator', dorms, copy(general_skills), ['announce'], [])
+    source = Player(game, 'source', dorms, copy(general_skills), ['assimilate'], [])
+    deceiver = Player(game, 'deceiver', dorms, copy(general_skills), ['falsify'], [])
+    saboteur = Player(game, 'saboteur', dorms, copy(general_skills), ['overload'], [])
+    ai = Player(game, 'ai', dorms, copy(general_skills), ['lockdown'], ['awareness', 'firewall', 'immune'])
+    survivor = Player(game, 'survivor', dorms, copy(general_skills), ['lay_low'], [])
+    redeemer = Player(game, 'redeemer', dorms, copy(general_skills), ['last_confession'], [])
+
+    players: list[protocol.Player] = [
+        captain,
+        engineer,
+        scientist,
+        supervisor,
+        medic,
+        operator,
+        source,
+        deceiver,
+        saboteur,
+        ai,
+        survivor,
+        redeemer,
+    ]
+
+    game_state = GameState(game)
     game.state = game_state
     game.rooms = rooms
     game.players = players

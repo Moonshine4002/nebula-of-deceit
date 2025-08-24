@@ -6,6 +6,8 @@ from . import protocol
 
 class Game:
     ROUNDS = 4
+    RULE: str
+
     state: protocol.GameState
     rooms: list[protocol.Room]
     players: list[protocol.Player]
@@ -17,6 +19,7 @@ class Game:
     def load_mod(self, mod_name: str) -> None:
         mod = importlib.import_module(f'..mod.{mod_name}', __package__)
         mod.load_mod(self)
+        self.RULE = mod.RULE
 
     async def loop_action(self) -> None:
         coros = [player.action() for player in self.players]

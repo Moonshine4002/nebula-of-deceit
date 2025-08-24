@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "nebula-of-deceit"
 version = "0.1.0"
 dependencies = [
+  "toml",
   "aiosqlite",
   "fastapi",
   "pydantic",
