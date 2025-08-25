@@ -58,9 +58,6 @@ or impersonate another role—regardless of your faction.
 ## Your info
 {player}
 
-## Players info
-{players}
-
 ## Game log
 {log}
 
@@ -94,6 +91,13 @@ or impersonate another role—regardless of your faction.
         "skill": str,
         "word": str,
     }}
+    {{
+        "reason": str,
+        "type": Literal["seat_word_pair"],
+        "skill": str,
+        "seat": int,
+        "word": str,
+    }}
     Description of all fields:
         reason: Your reasoning (which will not be public to any player): \
     analyze the current situation, infer player identities and credibility, \
@@ -107,7 +111,7 @@ or impersonate another role—regardless of your faction.
 
 
 def player_text(player: protocol.Player) -> str:
-    return f'\tYou are {player.name}, a {player.role} in seat {player.seat}.'
+    return f'\tYou are {player.name}, a {player.role} ({player.species}) in seat {player.seat}.'
 
 
 def players_text(game: protocol.Game) -> str:
@@ -122,9 +126,13 @@ def skill_text(skills: list[io.InputSkill]) -> str:
         elif isinstance(skill, io.InputDialogue):
             skills_list.append(f'\tSkill type: dialogue; Skill name: {skill.skill}')
         elif isinstance(skill, io.InputSeat):
-            skills_list.append(f'\tSkill type: seat; Skill name: {skill.skill}; Options: {skill.seats}')
+            skills_list.append(f'\tSkill type: seat; Skill name: {skill.skill}; Seat options: {skill.seats}')
         elif isinstance(skill, io.InputWord):
-            skills_list.append(f'\tSkill type: word; Skill name: {skill.skill}; Options: {skill.words}')
+            skills_list.append(f'\tSkill type: word; Skill name: {skill.skill}; Word options: {skill.words}')
+        elif isinstance(skill, io.InputSeatWord):
+            skills_list.append(f'\tSkill type: word; Skill name: {skill.skill}; Seat options: {skill.seats}; Word options: {skill.words}')
+        else:
+            assert 0, 'Unknown InputSkill'
     return '\n'.join(skills_list)
 
 

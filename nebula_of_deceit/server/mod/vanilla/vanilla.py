@@ -111,6 +111,10 @@ class Player:
             self.output = io.OutputSeat(type=input_.type, skill=input_.skill, seat=random.choice(input_.seats), reason='')
         elif isinstance(input_, io.InputWord):
             self.output = io.OutputWord(type=input_.type, skill=input_.skill, word=random.choice(input_.words), reason='')
+        elif isinstance(input_, io.InputSeatWord):
+            self.output = io.OutputSeatWord(
+                type=input_.type, skill=input_.skill, seat=random.choice(input_.seats), word=random.choice(input_.words), reason=''
+            )
         else:
             assert 0, 'Unknown InputSkill'
 
@@ -174,6 +178,11 @@ class Player:
             log_data.seat = self.output.seat
         elif isinstance(self.output, io.OutputWord):
             log_data.word = self.output.word
+        elif isinstance(self.output, io.OutputSeatWord):
+            log_data.seat = self.output.seat
+            log_data.word = self.output.word
+        else:
+            assert 0, 'Unknown OutputSkill'
         await self.game.database.log(log_data)
         self.output = self.IDLE
 
@@ -215,6 +224,8 @@ class Skill:
                 return io.InputSeat(type=self.type, skill=self.name, seats=self.seats(source))
             case 'word':
                 return io.InputWord(type=self.type, skill=self.name, words=self.words(source))
+            case 'seat_word_pair':
+                return io.InputSeatWord(type=self.type, skill=self.name, seats=self.seats(source), words=self.words(source))
             case 'passive':
                 assert 0, 'Passive type is not allowed'
             case _:
@@ -455,7 +466,7 @@ class Assimilate(SpecialSkill):
 class Falsify(SpecialSkill):
     name: str = 'falsify'
     audience: str = 'private'
-    type: str = 'seat'
+    type: str = 'seat_word_pair'
     priority: int = 1
     consume: int = 1
 
@@ -485,7 +496,7 @@ class Overload(SpecialSkill):
 class Lockdown(SpecialSkill):
     name: str = 'lockdown'
     audience: str = 'public'
-    type: str = 'seat'
+    type: str = 'seat_word_pair'
     priority: int = 1
     consume: int = 1
 

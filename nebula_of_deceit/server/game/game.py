@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import random
 
 from . import protocol
 
@@ -20,6 +21,10 @@ class Game:
 
     async def load(self) -> None:
         self.load_mod('vanilla')
+        players = list(self.players.values())
+        random.shuffle(players)
+        for seat, player in enumerate(players, 1):
+            player.seat = seat
         self.id = await self.database.start()
 
     def load_mod(self, mod_name: str) -> None:
