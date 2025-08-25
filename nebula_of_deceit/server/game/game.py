@@ -9,12 +9,18 @@ class Game:
     RULE: str
 
     state: protocol.GameState
-    rooms: list[protocol.Room]
-    players: list[protocol.Player]
+    rooms: dict[str, protocol.Room]
+    players: dict[str, protocol.Player]
     quarantiners: list[protocol.Player]
 
-    def __init__(self) -> None:
+    def __init__(self, server: protocol.Server, database: protocol.Database) -> None:
+        self.id = 0
+        self.server = server
+        self.database = database
+
+    async def load(self) -> None:
         self.load_mod('vanilla')
+        self.id = await self.database.start()
 
     def load_mod(self, mod_name: str) -> None:
         mod = importlib.import_module(f'..mod.{mod_name}', __package__)
@@ -22,22 +28,22 @@ class Game:
         self.RULE = mod.RULE
 
     async def loop_action(self) -> None:
-        coros = [player.action() for player in self.players]
+        coros = [player.action() for player in self.players.values()]
         await asyncio.gather(*coros)
 
     async def loop_verdict(self) -> None:
-        coros = [player.verdict() for player in self.players]
+        coros = [player.verdict() for player in self.players.values()]
         await asyncio.gather(*coros)
 
     async def loop_meeting(self) -> None:
-        coros = [player.speech() for player in self.players]
+        coros = [player.speech() for player in self.players.values()]
         await asyncio.gather(*coros)
-        coros = [player.nominate() for player in self.players]
+        coros = [player.nominate() for player in self.players.values()]
         await asyncio.gather(*coros)
-        coros = [player.vote() for player in self.players]
+        coros = [player.vote() for player in self.players.values()]
         await asyncio.gather(*coros)
         for target in self.quarantiners:
-            coros = [source.release(target) for source in self.players]
+            coros = [source.release(target) for source in self.players.values()]
             await asyncio.gather(*coros)
 
     async def loop(self) -> None:
@@ -49,8 +55,3 @@ class Game:
     async def loops(self) -> None:
         while not self.state:
             await self.loop()
-
-
-def run():
-    game = Game()
-    asyncio.run(game.loops())

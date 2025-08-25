@@ -1,7 +1,13 @@
 from typing import Protocol
 
+from .. import base
+
 
 class GameState(Protocol):
+    date: int
+    phase: str
+    cycle: int
+
     def __bool__(self) -> bool:
         ...
 
@@ -11,14 +17,24 @@ class Room(Protocol):
     connections: list['Room']
     allowed_skills: list[str]
     forbidden_skills: list[str]
-    passive_skills: list[str]
+
+
+class Skill(Protocol):
+    name: str
+    type: str
+    priority: int = 1
 
 
 class Player(Protocol):
     name: str
+    controller: str
+    model: str
+    life: bool
+    seat: int
+    role: str
+    species: str
     room: Room
-    general_skills: list[str]
-    special_skills: list[str]
+    skills: dict[str, Skill]
 
     async def action(self) -> None:
         ...
@@ -39,13 +55,34 @@ class Player(Protocol):
         ...
 
 
+class Server(Protocol):
+    ...
+
+
+class Database(Protocol):
+    @staticmethod
+    async def start() -> int:
+        ...
+
+    @staticmethod
+    async def log(log_data: base.LogData) -> None:
+        ...
+
+    @staticmethod
+    async def retrieve(game: int) -> list[base.LogData]:
+        ...
+
+
 class Game(Protocol):
     ROUNDS: int
     RULE: str
 
+    id: int
+    server: Server
+    database: Database
     state: GameState
-    rooms: list[Room]
-    players: list[Player]
+    rooms: dict[str, Room]
+    players: dict[str, Player]
     quarantiners: list[Player]
 
     def __init__(self) -> None:

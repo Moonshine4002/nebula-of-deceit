@@ -1,1 +1,1 @@
-from .game.game import run
+from .server import run
