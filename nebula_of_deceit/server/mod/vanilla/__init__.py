@@ -1,2 +1,2 @@
 from .rulebook import RULE
-from .vanilla import load_mod
+from .vanilla import USERS, ROUNDS, load_mod

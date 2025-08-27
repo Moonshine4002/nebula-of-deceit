@@ -1,10 +1,10 @@
 from openai import OpenAI, AsyncOpenAI
 from openai.types.chat.chat_completion_message_param import ChatCompletionMessageParam
 
-from ..common import io
-from ..common import log
-from ..common.config import config
-from .game import protocol
+from ...common import io
+from ...common import log
+from ...common.config import config
+from .protocol import Game, TServer, TDatabase, TState, TRoom, TSkill, TPlayer
 
 language = config['ai']['language']
 api_key = config['ai']['api_key']
@@ -93,6 +93,12 @@ or impersonate another role—regardless of your faction.
     }}
     {{
         "reason": str,
+        "type": Literal["seat_dialogue_pair"],
+        "skill": str,
+        "seat": int,
+    }}
+    {{
+        "reason": str,
         "type": Literal["seat_word_pair"],
         "skill": str,
         "seat": int,
@@ -110,11 +116,11 @@ or impersonate another role—regardless of your faction.
 """
 
 
-def player_text(player: protocol.Player) -> str:
+def player_text(player: TPlayer) -> str:
     return f'\tYou are {player.name}, a {player.role} ({player.species}) in seat {player.seat}.'
 
 
-def players_text(game: protocol.Game) -> str:
+def players_text(game: Game) -> str:
     return '\n'.join(f'\tname: {player.name}, seat: {player.seat}, role: {player.role}, species: {player.species}' for player in game.players.values())
 
 
@@ -129,14 +135,16 @@ def skill_text(skills: list[io.InputSkill]) -> str:
             skills_list.append(f'\tSkill type: seat; Skill name: {skill.skill}; Seat options: {skill.seats}')
         elif isinstance(skill, io.InputWord):
             skills_list.append(f'\tSkill type: word; Skill name: {skill.skill}; Word options: {skill.words}')
+        elif isinstance(skill, io.InputSeatDialogue):
+            skills_list.append(f'\tSkill type: seat_dialogue_pair; Skill name: {skill.skill}; Seat options: {skill.seats}')
         elif isinstance(skill, io.InputSeatWord):
-            skills_list.append(f'\tSkill type: word; Skill name: {skill.skill}; Seat options: {skill.seats}; Word options: {skill.words}')
+            skills_list.append(f'\tSkill type: seat_word_pair; Skill name: {skill.skill}; Seat options: {skill.seats}; Word options: {skill.words}')
         else:
             assert 0, 'Unknown InputSkill'
     return '\n'.join(skills_list)
 
 
-def get_input(inputs: list[io.InputSkill], rule: str, player: protocol.Player, game: protocol.Game, log: str) -> io.Input:
+def get_input(inputs: list[io.InputSkill], rule: str, player: TPlayer, game: Game, log: str) -> io.Input:
     skills = skill_text(inputs)
     prompt = prompt_frame.format(rule=rule, player=player_text(player), players=players_text(game), log=log, skills=skills, language=language)
     return io.Input(inputs=inputs, prompt={'prompt': prompt, 'model': player.model})

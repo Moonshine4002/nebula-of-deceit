@@ -1,36 +1,51 @@
 import asyncio
 import importlib
+from typing import Generic
 import random
 
-from . import protocol
+from .protocol import TServer, TDatabase, TState, TRoom, TSkill, TPlayer
+from ..base import game
+from ...common.config import config
 
 
-class Game:
-    ROUNDS = 4
+class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TRoom, TSkill, TPlayer]):
+    server: TServer
+    database: TDatabase
+
+    MOD = 'vanilla'
     RULE: str
+    USERS: int
+    ROUNDS: int
 
-    state: protocol.GameState
-    rooms: dict[str, protocol.Room]
-    players: dict[str, protocol.Player]
-    quarantiners: list[protocol.Player]
+    state: TState
+    rooms: dict[str, TRoom]
+    skills: dict[str, TSkill]
+    players: dict[str, TPlayer]
+    quarantiners: list[str]
 
-    def __init__(self, server: protocol.Server, database: protocol.Database) -> None:
-        self.id = 0
-        self.server = server
-        self.database = database
-
-    async def load(self) -> None:
-        self.load_mod('vanilla')
+    async def init(self, server: TServer, database: TDatabase) -> None:
+        await super().init(server, database)
+        await self.load_mod(self.MOD)
         players = list(self.players.values())
         random.shuffle(players)
         for seat, player in enumerate(players, 1):
             player.seat = seat
-        self.id = await self.database.start()
+        self.id = await self.database.game_insert(self.MOD)
 
-    def load_mod(self, mod_name: str) -> None:
+    async def load_mod(self, mod_name: str) -> None:
         mod = importlib.import_module(f'..mod.{mod_name}', __package__)
-        mod.load_mod(self)
         self.RULE = mod.RULE
+        self.USERS = mod.USERS
+        self.ROUNDS = mod.ROUNDS
+        names: list[str] = config['database']['names']
+        users: list[str] = []
+        while len(users) < self.USERS:
+            name = random.choice(names)
+            if await self.database.user_insert(name, '', ''):
+                users.append(name)
+            else:
+                names.remove(name)
+        mod.load_mod(self, users)
 
     async def loop_action(self) -> None:
         coros = [player.action() for player in self.players.values()]

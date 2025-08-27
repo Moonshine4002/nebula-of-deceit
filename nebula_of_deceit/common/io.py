@@ -26,6 +26,12 @@ class InputWord(BaseModel):
     words: list[str]
 
 
+class InputSeatDialogue(BaseModel):
+    type: Literal['seat_dialogue_pair']
+    skill: str
+    seats: list[int]
+
+
 class InputSeatWord(BaseModel):
     type: Literal['seat_word_pair']
     skill: str
@@ -33,7 +39,7 @@ class InputSeatWord(BaseModel):
     words: list[str]
 
 
-InputSkill = Annotated[InputAction | InputDialogue | InputSeat | InputWord | InputSeatWord, Field(discriminator='type')]
+InputSkill = Annotated[InputAction | InputDialogue | InputSeat | InputWord | InputSeatDialogue | InputSeatWord, Field(discriminator='type')]
 
 
 class Input(BaseModel):
@@ -68,6 +74,14 @@ class OutputWord(BaseModel):
     reason: str
 
 
+class OutputSeatDialogue(BaseModel):
+    type: Literal['seat_dialogue_pair']
+    skill: str
+    seat: int
+    dialogue: str
+    reason: str
+
+
 class OutputSeatWord(BaseModel):
     type: Literal['seat_word_pair']
     skill: str
@@ -76,7 +90,7 @@ class OutputSeatWord(BaseModel):
     reason: str
 
 
-OutputSkill = Annotated[OutputAction | OutputDialogue | OutputSeat | OutputWord | OutputSeatWord, Field(discriminator='type')]
+OutputSkill = Annotated[OutputAction | OutputDialogue | OutputSeat | OutputWord | OutputSeatDialogue | OutputSeatWord, Field(discriminator='type')]
 
 
 class Output(BaseModel):
@@ -107,6 +121,9 @@ class IOValidator(BaseModel):
         elif isinstance(input_, InputWord) and isinstance(output, OutputWord):
             if output.word not in input_.words:
                 raise ValueError(f"Invalid word '{output.word}' for skill name '{output.skill}', " f'allowed: {input_.words}')
+        elif isinstance(input_, InputSeatDialogue) and isinstance(output, OutputSeatDialogue):
+            if output.seat not in input_.seats:
+                raise ValueError(f"Invalid seat '{output.seat}' for skill name '{output.skill}', " f'allowed: {input_.seats}')
         elif isinstance(input_, InputSeatWord) and isinstance(output, OutputSeatWord):
             if output.seat not in input_.seats:
                 raise ValueError(f"Invalid seat '{output.seat}' for skill name '{output.skill}', " f'allowed: {input_.seats}')
