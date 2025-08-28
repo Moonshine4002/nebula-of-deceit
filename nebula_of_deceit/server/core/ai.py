@@ -4,7 +4,7 @@ from openai.types.chat.chat_completion_message_param import ChatCompletionMessag
 from ...common import io
 from ...common.log import log
 from ...common.config import config
-from .protocol import Game, Player, TServer, TDatabase, TState, TRoom, TSkill
+from .protocol import Game, Player
 
 
 language = config['ai']['language']
@@ -26,17 +26,17 @@ async def ai(game: Game, player: Player, input_: io.Input) -> io.Output:
         content = chat_completion.choices[0].message.content
         try:
             if not content:
-                raise ValueError('empty output')
+                raise ValueError('Empty output')
+            log(content)
             output = io.parse(input_, content)
         except Exception as e:
             errors += 1
             if errors == 3:
-                raise
+                raise ValueError(f'Error count exceeds {errors}')
             log(f'Error: {e}')
             messages.append({'role': 'assistant', 'content': content})
-            messages.append({'role': 'system', 'content': f'You output in wrong format, error: {e}'})
+            messages.append({'role': 'system', 'content': f'You output in wrong format, please respond to the request above again... Error: {e}'})
         else:
-            log(content)
             break
     return output
 
@@ -70,16 +70,6 @@ or impersonate another role—regardless of your faction.
 """
 
 
-def player_text(player: Player) -> str:
-    return f'\tYou are {player.name}, a {player.role} ({player.species}).'
-
-
-def players_text(game: Game[TServer, TDatabase, TState, TRoom, TSkill, Player]) -> str:
-    return '\n'.join(f'\tname: {player.name}, role: {player.role}, species: {player.species}' for player in game.players.values())
-
-
 def get_prompt(game: Game, player: Player, input_: io.Input) -> str:
-    prompt = prompt_frame.format(
-        rule=game.RULE, player=player_text(player), players=players_text(game), log=player.get_log(), prompt=io.prompt(input_), language=language
-    )
+    prompt = prompt_frame.format(rule=game.RULE, player=player.get_info(), log=player.get_log(), prompt=io.prompt(input_), language=language)
     return prompt

@@ -82,7 +82,7 @@ def prompt(input: Input) -> str:
             if param.kind == 'none':
                 params[name] = 'null'
             elif param.kind == 'single':
-                params[name] = f"<single: {' | '.join(map(str, param.candidates))}>"
+                params[name] = f"<single: choose 1 from [{' | '.join(map(str, param.candidates))}]>"
             elif param.kind == 'multiple':
                 params[name] = f"<multiple: choose 0 or more from [{' | '.join(map(str, param.candidates))}]>"
             elif param.kind == 'number':
@@ -94,7 +94,7 @@ def prompt(input: Input) -> str:
         output: dict[str, str | dict[str, str]] = {'reason': 'reason', 'skill': skill, 'params': params}
         outputs.append(output)
     return (
-        '\n'.join(str(output) for output in outputs)
+        '\n'.join(str(output).replace("'", '"') for output in outputs)
         + """
 Note:
 - Choose ONLY ONE skill option from the list above and fill it with actual values.

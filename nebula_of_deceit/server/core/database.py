@@ -120,6 +120,24 @@ class Database(database.Database):
             return id_
 
     @staticmethod
+    async def game_update_time(game: int, date: int, phase: str, cycle: int) -> None:
+        SQL = """
+        UPDATE game SET date = ?, phase = ?, cycle = ?
+        WHERE id = ?;
+        """
+        async with Database.get_conn() as conn:
+            await conn.execute(SQL, (date, phase, cycle, game))
+
+    @staticmethod
+    async def game_update_finish(game: int) -> None:
+        SQL = """
+        UPDATE game SET end = CURRENT_TIMESTAMP
+        WHERE id = ?;
+        """
+        async with Database.get_conn() as conn:
+            await conn.execute(SQL, (game,))
+
+    @staticmethod
     async def role_insert(game: int, user: str, role: str) -> None:
         SQL = """
         INSERT INTO role (game, user, role)

@@ -37,13 +37,16 @@ class Player(Protocol):
     room: str
     skills: list[str]
 
+    def get_info(self) -> str:
+        ...
+
     def get_log(self) -> str:
         ...
 
-    async def action(self) -> None:
+    async def verdict(self) -> None:
         ...
 
-    async def verdict(self) -> None:
+    async def action(self) -> None:
         ...
 
     async def speech(self) -> None:
@@ -86,6 +89,14 @@ class Database(protocol.Database, Protocol):
 
     @staticmethod
     async def game_insert(mod: str) -> int:
+        ...
+
+    @staticmethod
+    async def game_update_time(game: int, date: int, phase: str, cycle: int) -> None:
+        ...
+
+    @staticmethod
+    async def game_update_finish(game: int) -> None:
         ...
 
     @staticmethod
@@ -132,15 +143,6 @@ class Game(protocol.Game[TServer, TDatabase], Protocol[TServer, TDatabase, TStat
         ...
 
     def load_mod(self, mod_name: str) -> None:
-        ...
-
-    async def loop_action(self) -> None:
-        ...
-
-    async def loop_verdict(self) -> None:
-        ...
-
-    async def loop_meeting(self) -> None:
         ...
 
     async def loop(self) -> None:

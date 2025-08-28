@@ -44,31 +44,71 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
             names.remove(name)
         mod.load_mod(self, users)
 
-    async def loop_action(self) -> None:
-        coros = [player.action() for player in self.players.values()]
-        await asyncio.gather(*coros)
-
-    async def loop_verdict(self) -> None:
+    async def verdict(self) -> None:
         coros = [player.verdict() for player in self.players.values()]
         await asyncio.gather(*coros)
 
-    async def loop_meeting(self) -> None:
+    async def action(self) -> None:
+        coros = [player.action() for player in self.players.values()]
+        await asyncio.gather(*coros)
+        await self.verdict()
+
+    async def speech(self) -> None:
         coros = [player.speech() for player in self.players.values()]
         await asyncio.gather(*coros)
+        await self.verdict()
+
+    async def nominate(self) -> None:
         coros = [player.nominate() for player in self.players.values()]
         await asyncio.gather(*coros)
+        await self.verdict()
+
+    async def vote(self) -> None:
         coros = [player.vote() for player in self.players.values()]
         await asyncio.gather(*coros)
+        await self.verdict()
+
+    async def release(self) -> None:
         for target in self.quarantiners:
             coros = [source.release(target) for source in self.players.values()]
             await asyncio.gather(*coros)
+            await self.verdict()
+
+    async def phase(self) -> None:
+        match self.state.phase:
+            case 'action':
+                if self.state.cycle <= self.ROUNDS:
+                    await self.action()
+            case 'speech':
+                await self.speech()
+            case 'nominate':
+                await self.nominate()
+            case 'vote':
+                await self.vote()
+            case 'release':
+                await self.release()
 
     async def loop(self) -> None:
-        for i in range(self.ROUNDS):
-            await self.loop_action()
-            await self.loop_verdict()
-        await self.loop_meeting()
+        await self.phase()
+        match self.state.phase:
+            case 'action':
+                if self.state.cycle < self.ROUNDS:
+                    self.state.cycle += 1
+                else:
+                    self.state.cycle = 1
+                    self.state.phase = 'speech'
+            case 'speech':
+                self.state.phase = 'nominate'
+            case 'nominate':
+                self.state.phase = 'vote'
+            case 'vote':
+                self.state.phase = 'release'
+            case 'release':
+                self.state.phase = 'action'
+                self.state.date += 1
+        await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
 
     async def loops(self) -> None:
         while not self.state:
             await self.loop()
+        await self.database.game_update_finish(self.id)

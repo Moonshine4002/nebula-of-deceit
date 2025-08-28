@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import random
 from typing import Any, TypeAlias
@@ -37,29 +38,32 @@ class Utils:
 
 @dataclass
 class Progress:
+    state: 'State'
     value: float = 0.0
     max: float = 1.0
     min: float = 0.0
 
-    def alter(self, num: float) -> None:
-        if self.value == self.max or self.value == self.min:
-            return
-        self.value = Utils.clamp(self.value + num, self.min, self.max)
+    async def alter(self, num: float) -> None:
+        old = self.value
+        self.value += num
+        await self.state.trigger('rp_changed', old=old, new=self.value)
 
     def alter_max(self, num: float) -> None:
-        self.max = Utils.clamp(self.max + num, self.min, self.max + num)
+        self.max += num
+
+    def clamp(self) -> None:
         self.value = Utils.clamp(self.value, self.min, self.max)
 
 
 class State:
-    game: Game
+    game: 'CoreGame'
 
     def __init__(self) -> None:
         self.date = 1
         self.phase = 'action'
         self.cycle = 1
-        self.rp = Progress(0.5)
-        self.pp = Progress()
+        self.rp = Progress(self, 0.5)
+        self.pp = Progress(self)
 
     def __bool__(self) -> bool:
         if self.rp.value == 0.0:
@@ -68,9 +72,30 @@ class State:
             return True
         return False
 
+    async def trigger(self, event: str, **kwargs) -> None:
+        for player in self.game.players.values():
+            for name in player.skills:
+                skill = self.get_skill(name)
+                if event not in skill.triggers:
+                    continue
+                input_ = skill.input(player.name)
+                if input_ is None:
+                    return
+                output = await player.get_output(io.Input(options={name: input_}), temporal=True)
+                await skill.verdict(player.name, output, **kwargs)
+
+    def get_room(self, room: str) -> 'Room':
+        return self.game.rooms[room]
+
+    def get_skill(self, skill: str) -> 'Skill':
+        return self.game.skills[skill]
+
+    def get_player(self, player: str) -> 'Player':
+        return self.game.players[player]
+
 
 class Room:
-    game: Game
+    game: 'CoreGame'
     name: str
     connections: list[str]
     allowed_skills: list[str]
@@ -91,12 +116,14 @@ class Skill:
     name: str
     audience: str
     kind: str
-    priority: int = 1
-    consume: int = 1
+    priority: int
+    consume: int
+    triggers: list[str] = []
     data: dict[str, type] = {}
 
-    async def record(self, source: str) -> None:
-        output = self.get_player(source).output
+    async def record(self, source: str, output: io.Output | None = None) -> None:
+        if output is None:
+            output = self.get_player(source).output
         log_data = LogData(
             self.game.id, source, self.game.state.date, self.game.state.phase, self.game.state.cycle, self.name, output.model_dump_json(), output.reason
         )
@@ -142,23 +169,33 @@ class Skill:
     def players(self, source: str) -> list[str]:
         assert 0, 'Not Implemented'
 
-    def input(self, source: str) -> io.InputOption:
+    def input(self, source: str) -> io.InputOption | None:
         match self.kind:
             case 'action':
                 params = {}
             case 'dialogue':
                 params = {'dialogue': io.InputParam(kind='text')}
             case 'player':
-                params = {'player': io.InputParam(kind='single', candidates=self.players(source))}
+                players = self.players(source)
+                if not players:
+                    return None
+                params = {'player': io.InputParam(kind='single', candidates=players)}
             case 'choice':
-                params = {'choice': io.InputParam(kind='single', candidates=self.choices(source))}
+                choices = self.choices(source)
+                if not choices:
+                    return None
+                params = {'choice': io.InputParam(kind='single', candidates=choices)}
             case 'player_dialogue_pair':
-                params = {'player': io.InputParam(kind='single', candidates=self.players(source)), 'dialogue': io.InputParam(kind='text')}
+                players = self.players(source)
+                if not players:
+                    return None
+                params = {'player': io.InputParam(kind='single', candidates=players), 'dialogue': io.InputParam(kind='text')}
             case 'player_choice_pair':
-                params = {
-                    'player': io.InputParam(kind='single', candidates=self.players(source)),
-                    'choice': io.InputParam(kind='single', candidates=self.choices(source)),
-                }
+                players = self.players(source)
+                choices = self.choices(source)
+                if not players or not choices:
+                    return None
+                params = {'player': io.InputParam(kind='single', candidates=players), 'choice': io.InputParam(kind='single', candidates=choices)}
             case _:
                 assert 0, f'Unknown kind {self.kind}'
         return io.InputOption(params=params)
@@ -168,23 +205,9 @@ class Skill:
             return False
         return True
 
-    async def action(self, source: str) -> None:
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
         self.get_player(source).ap.consume(self.consume)
-
-    async def verdict(self, source: str) -> None:
-        await self.record(source)
-
-    async def speech(self, source: str) -> None:
-        ...
-
-    async def nominate(self, source: str) -> None:
-        ...
-
-    async def vote(self, source: str) -> None:
-        ...
-
-    async def release(self, target: str) -> None:
-        ...
+        await self.record(source, output)
 
     def get_room(self, room: str) -> Room:
         return self.game.rooms[room]
@@ -234,33 +257,41 @@ class Player:
             for name, type_ in skill.data.items():
                 self.data[name] = type_()
 
+    def get_info(self) -> str:
+        return f"""\
+\tIt's day {self.game.state.date}, phase {self.game.state.phase}, cycle {self.game.state.cycle}.
+\tYou are {self.name}, a {self.role} ({self.species}).
+\tYou have {self.ap.value}/{self.ap.max} AP.
+\tYou are with {[player.name for player in self.game.players.values() if player != self and player.room == self.room]} in room {self.room}.\
+"""
+
     def get_log(self) -> str:
         return '\n'.join(self.record)
 
-    def random(self, input_: io.Input) -> None:
+    def random(self, input_: io.Input) -> io.Output:
         skill = random.choice(list(input_.options))
         params = {name: random.choice(param.candidates) if param.candidates else '' for name, param in input_.options[skill].params.items()}
-        self.output = io.Output(skill=skill, params=params, reason='')
+        return io.Output(skill=skill, params=params, reason='')
 
-    async def get_input(self, skills: list[str]) -> None:
-        input_ = io.Input(options={skill: self.get_skill(skill).input(self.name) for skill in skills})
+    async def get_output(self, input_: io.Input, temporal: bool = False) -> io.Output:
         match self.controller:
             case 'random':
-                self.random(input_)
+                output = self.random(input_)
             case 'ai':
                 try:
-                    self.output = await ai.ai(self.game, self, input_)
-                except:
-                    self.random(input_)
+                    output = await ai.ai(self.game, self, input_)
+                except Exception as e:
+                    log(f'Error: {e}')
+                    output = self.random(input_)
             case _:
-                ...
-
-    async def action(self) -> None:
-        skills = [skill for skill in self.skills if self.get_skill(skill).available(self.name)]
-        await self.get_input(skills)
-        await self.get_skill(self.output.skill).action(self.name)
+                output = self.random(input_)
+        if not temporal:
+            self.output = output
+        return output
 
     async def verdict(self) -> None:
+        if self.output == self.IDLE:
+            return
         skill = self.get_skill(self.output.skill)
         skill_priority = skill.priority
         players = self.game.players
@@ -268,6 +299,11 @@ class Player:
             await asyncio.sleep(1)
         await skill.verdict(self.name)
         self.output = self.IDLE
+
+    async def action(self) -> None:
+        skills = [skill for skill in self.skills if self.get_skill(skill).available(self.name)]
+        input_ = io.Input(options={skill: option for skill in skills if (option := self.get_skill(skill).input(self.name)) is not None})
+        await self.get_output(input_)
 
     async def speech(self) -> None:
         ...
@@ -338,6 +374,8 @@ class Vents(Room):
 
 class GeneralSkill(Skill):
     def available(self, source: str) -> bool:
+        if self.game.state.phase != 'action':
+            return False
         player = self.get_player(source)
         room = self.get_room(player.room)
         if self.name in room.forbidden_skills:
@@ -347,6 +385,8 @@ class GeneralSkill(Skill):
 
 class SpecialSkill(Skill):
     def available(self, source: str) -> bool:
+        if self.game.state.phase != 'action':
+            return False
         player = self.get_player(source)
         room = self.get_room(player.room)
         if self.name not in room.allowed_skills:
@@ -388,8 +428,8 @@ class Move(GeneralSkill):
             rooms.remove('vents')
         return rooms
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         last_room = player.room
         player.room = player.output.params['choice']
@@ -434,13 +474,13 @@ class Boost(GeneralSkill):
             return False
         return super().available(source)
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         if player.room == 'engine':
-            self.game.state.rp.alter(0.05)
+            await self.game.state.rp.alter(0.05)
         elif player.room == 'lab':
-            self.game.state.pp.alter(0.05)
+            await self.game.state.pp.alter(0.05)
 
 
 class Sabotage(GeneralSkill):
@@ -453,14 +493,14 @@ class Sabotage(GeneralSkill):
     def choices(self, source: str) -> list[str]:
         return ['RP', 'PP']
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         choice = player.output.params['choice']
         if choice == 'RP':
-            self.game.state.rp.alter(-0.05)
+            await self.game.state.rp.alter(-0.05)
         elif choice == 'PP':
-            self.game.state.pp.alter(-0.05)
+            await self.game.state.pp.alter(-0.05)
 
 
 class Monitor(GeneralSkill):
@@ -474,8 +514,8 @@ class Monitor(GeneralSkill):
     def players(self, source: str) -> list[str]:
         return [player for player in self.game.players]
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         if target.data['mask_track']:
@@ -494,10 +534,10 @@ class Escape(GeneralSkill):
     priority: int = 3
     consume: int = 3
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
-        self.game.state.rp.alter(-0.3)
+        await self.game.state.rp.alter(-0.3)
         self.game.state.rp.alter_max(-0.3)
         player.life = False
 
@@ -512,8 +552,8 @@ class FinalCommand(SpecialSkill):
     def players(self, source: str) -> list[str]:
         return [player for player in self.game.players if self.get_player(player).life]
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         target.life = False
@@ -528,9 +568,9 @@ class Repair(SpecialSkill):
     priority: int = 1
     consume: int = 2
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
-        self.game.state.rp.alter(0.2)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
+        await self.game.state.rp.alter(0.2)
 
 
 class Program(SpecialSkill):
@@ -545,9 +585,9 @@ class Program(SpecialSkill):
             return False
         return super().available(source)
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
-        self.game.state.pp.alter(0.15)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
+        await self.game.state.pp.alter(0.15)
 
 
 class Inspect(SpecialSkill):
@@ -561,8 +601,8 @@ class Inspect(SpecialSkill):
     def players(self, source: str) -> list[str]:
         return [player for player in self.game.players]
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         species = target.species
@@ -591,8 +631,8 @@ class Purge(SpecialSkill):
         player = self.get_player(source)
         return [pl for pl in self.game.players if self.get_player(pl).room == player.room]
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         if target.incubation <= 0:
@@ -610,8 +650,8 @@ class Announce(SpecialSkill):
     priority: int = 1
     consume: int = 1
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         for pl in self.game.players.values():
             pl.record.append(f"[system] Operator's message: {player.output.params['dialogue']}")
@@ -624,8 +664,8 @@ class Assimilate(SpecialSkill):
     priority: int = 3
     consume: int = 3
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         for pl in self.game.players.values():
             if pl.room == player.room and pl.species == 'human' and not pl.incubation:
@@ -646,8 +686,8 @@ class Falsify(SpecialSkill):
     def choices(self, source: str) -> list[str]:
         return ['track', 'inspect']
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         choice = player.output.params['choice']
@@ -664,14 +704,14 @@ class Overload(SpecialSkill):
     def choices(self, source: str) -> list[str]:
         return ['RP', 'PP']
 
-    async def verdict(self, source: str) -> None:
-        await super().verdict(source)
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         choice = player.output.params['choice']
         if choice == 'RP':
-            self.game.state.rp.alter(-0.2)
+            await self.game.state.rp.alter(-0.2)
         elif choice == 'PP':
-            self.game.state.pp.alter(-0.2)
+            await self.game.state.pp.alter(-0.2)
 
 
 class Lockdown(SpecialSkill):
@@ -688,51 +728,73 @@ class Lockdown(SpecialSkill):
     def choices(self, source: str) -> list[str]:
         return [room for room in self.game.rooms if room != 'dorms']
 
-    async def verdict(self, source: str) -> None:
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
         player = self.get_player(source)
         target = self.game.players[player.output.params['player']]
         choice = player.output.params['choice']
         target.data['lockdown'] = choice
 
 
-class Awareness(PassiveSkill):
-    name: str = 'awareness'
+class Administrator(SpecialSkill):
+    name: str = 'administrator'
     audience: str = 'private'
-    kind: str = 'passive'
+    kind: str = 'choice'
     priority: int = 1
     consume: int = 0
+    triggers: list[str] = ['rp_changed']
+    data: dict[str, type] = {'administrator': bool}
 
+    def choices(self, source: str) -> list[str]:
+        return ['block', 'allow']
 
-class Firewall(PassiveSkill):
-    name: str = 'firewall'
-    audience: str = 'private'
-    kind: str = 'passive'
-    priority: int = 1
-    consume: int = 0
-
-
-class Immune(PassiveSkill):
-    name: str = 'immune'
-    audience: str = 'private'
-    kind: str = 'passive'
-    priority: int = 1
-    consume: int = 0
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
+        assert output is not None
+        player = self.get_player(source)
+        choice = output.params['choice']
+        if choice == 'block':
+            self.game.state.rp.value = kwargs['old']
+            player.data['administrator'] = False
 
 
 class LayLow(PassiveSkill):
     name: str = 'lay_low'
     audience: str = 'public'
-    kind: str = 'passive'
+    kind: str = 'action'
     priority: int = 1
     consume: int = 1
+    data: dict[str, type] = {'lay_low': bool}
+
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
+        assert output is not None
+        player = self.get_player(source)
+        player.ap.value = 0
+        self.game.quarantiners.remove(source)
+        for pl in self.game.players.values():
+            pl.record.append(f'[system] {source} is a Survivor.')
 
 
 class LastConfession(PassiveSkill):
     name: str = 'last_confession'
     audience: str = 'public'
-    kind: str = 'passive'
+    kind: str = 'player'
     priority: int = 1
     consume: int = 0
+    data: dict[str, type] = {'last_confession': bool}
+
+    def players(self, source: str) -> list[str]:
+        return [player for player in self.game.players]
+
+    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(source, output, **kwargs)
+        assert output is not None
+        player = self.get_player(source)
+        target = self.game.players[player.output.params['player']]
+        for pl in self.game.players.values():
+            pl.record.append(f'[system] {source} is a Redeemer.')
+            pl.record.append(f'[system] {target.name} is a {NotImplemented}.')
 
 
 class Captain(Player):
@@ -802,7 +864,7 @@ class AI(Player):
     role: str = 'ai'
     species: str = 'ai'
     room: str = 'dorms'
-    skills: list[str] = ['rest', 'move', 'broadcast', 'whisper', 'boost', 'sabotage', 'monitor', 'lockdown', 'awareness', 'firewall', 'immune']
+    skills: list[str] = ['rest', 'move', 'broadcast', 'whisper', 'boost', 'sabotage', 'monitor', 'lockdown', 'administrator']
 
 
 class Survivor(Player):
@@ -838,10 +900,6 @@ def load_mod(game: CoreGame, users: list[str]) -> None:
         'sabotage': Sabotage(),
         'monitor': Monitor(),
         'escape': Escape(),
-        'lockdown': Lockdown(),
-        'awareness': Awareness(),
-        'firewall': Firewall(),
-        'immune': Immune(),
         'final_command': FinalCommand(),
         'repair': Repair(),
         'program': Program(),
@@ -851,6 +909,8 @@ def load_mod(game: CoreGame, users: list[str]) -> None:
         'assimilate': Assimilate(),
         'falsify': Falsify(),
         'overload': Overload(),
+        'lockdown': Lockdown(),
+        'administrator': Administrator(),
         'lay_low': LayLow(),
         'last_confession': LastConfession(),
     }
