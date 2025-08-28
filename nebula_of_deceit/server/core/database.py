@@ -43,10 +43,7 @@ class Database(database.Database):
         phase TEXT NOT NULL,
         cycle INTEGER NOT NULL,
         skill TEXT NOT NULL,
-        number INTEGER,
-        word TEXT,
-        phrase TEXT,
-        sentence TEXT,
+        data TEXT NOT NULL,
         comment TEXT);
         ---
         INSERT OR IGNORE INTO user (name, password, model) VALUES
@@ -145,8 +142,8 @@ class Database(database.Database):
     @staticmethod
     async def log_insert(log_data: dict) -> None:
         SQL = """
-        INSERT INTO log (game, user, date, phase, cycle, skill, number, word, phrase, sentence, comment)
-        VALUES (:game, :user, :date, :phase, :cycle, :skill, :number, :word, :phrase, :sentence, :comment);
+        INSERT INTO log (game, user, date, phase, cycle, skill, data, comment)
+        VALUES (:game, :user, :date, :phase, :cycle, :skill, :data, :comment);
         """
         async with Database.get_conn() as conn:
             await conn.execute(SQL, log_data)

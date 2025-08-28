@@ -1,11 +1,11 @@
-from typing import Protocol, TypeVar
+from typing import Protocol, TypeAlias, TypeVar
 
 from aiosqlite import Row
 
 from ..base import protocol
 
 
-class GameState(Protocol):
+class State(Protocol):
     date: int
     phase: str
     cycle: int
@@ -23,7 +23,7 @@ class Room(Protocol):
 
 class Skill(Protocol):
     name: str
-    type: str
+    kind: str
     priority: int = 1
 
 
@@ -32,11 +32,13 @@ class Player(Protocol):
     controller: str
     model: str
     life: bool
-    seat: int
-    role: str
     species: str
+    role: str
     room: str
     skills: list[str]
+
+    def get_log(self) -> str:
+        ...
 
     async def action(self) -> None:
         ...
@@ -103,7 +105,7 @@ class Database(protocol.Database, Protocol):
         ...
 
 
-TState = TypeVar('TState', bound=GameState)
+TState = TypeVar('TState', bound=State)
 TRoom = TypeVar('TRoom', bound=Room)
 TSkill = TypeVar('TSkill', bound=Skill)
 TPlayer = TypeVar('TPlayer', bound=Player)
@@ -143,3 +145,6 @@ class Game(protocol.Game[TServer, TDatabase], Protocol[TServer, TDatabase, TStat
 
     async def loop(self) -> None:
         ...
+
+
+CoreGame: TypeAlias = Game[Server, Database, State, Room, Skill, Player]

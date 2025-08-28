@@ -26,11 +26,9 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
     async def init(self, server: TServer, database: TDatabase) -> None:
         await super().init(server, database)
         await self.load_mod(self.MOD)
-        players = list(self.players.values())
-        random.shuffle(players)
-        for seat, player in enumerate(players, 1):
-            player.seat = seat
         self.id = await self.database.game_insert(self.MOD)
+        for name, player in self.players.items():
+            await self.database.role_insert(self.id, name, player.role)
 
     async def load_mod(self, mod_name: str) -> None:
         mod = importlib.import_module(f'..mod.{mod_name}', __package__)
@@ -41,10 +39,9 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
         users: list[str] = []
         while len(users) < self.USERS:
             name = random.choice(names)
-            if await self.database.user_insert(name, '', ''):
-                users.append(name)
-            else:
-                names.remove(name)
+            await self.database.user_insert(name, '', '')
+            users.append(name)
+            names.remove(name)
         mod.load_mod(self, users)
 
     async def loop_action(self) -> None:
