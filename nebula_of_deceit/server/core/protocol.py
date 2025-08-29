@@ -61,6 +61,9 @@ class Player(Protocol):
     async def release(self, target: str) -> None:
         ...
 
+    def settlement(self) -> None:
+        ...
+
 
 class Server(protocol.Server, Protocol):
     ...

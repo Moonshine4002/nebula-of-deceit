@@ -16,6 +16,7 @@ ROUNDS = 4
 AP_START = 2
 AP_MAX = 3
 AP_ADD = 2
+INCUBATE = 3
 
 
 @dataclass
@@ -66,23 +67,28 @@ class State:
         self.pp = Progress(self)
 
     def __bool__(self) -> bool:
+        self.rp.clamp()
+        self.pp.clamp()
         if self.rp.value == 0.0:
             return True
         if self.pp.value == 1.0 and self.rp.value > 0.5:
             return True
+        if all(player.species != 'human' for player in self.available_players()):
+            return True
+        if all(player.species != 'symbiont' for player in self.available_players()):
+            return True
         return False
 
     async def trigger(self, event: str, **kwargs) -> None:
-        for player in self.game.players.values():
-            for name in player.skills:
-                skill = self.get_skill(name)
+        for player in self.available_players():
+            for skill in self.available_skills(player):
                 if event not in skill.triggers:
                     continue
-                input_ = skill.input(player.name)
+                input_ = skill.input(player)
                 if input_ is None:
                     return
-                output = await player.get_output(io.Input(options={name: input_}), temporal=True)
-                await skill.verdict(player.name, output, **kwargs)
+                output = await player.get_output(io.Input(options={skill.name: input_}), temporal=True)
+                await skill.verdict(player, output, **kwargs)
 
     def get_room(self, room: str) -> 'Room':
         return self.game.rooms[room]
@@ -90,8 +96,17 @@ class State:
     def get_skill(self, skill: str) -> 'Skill':
         return self.game.skills[skill]
 
-    def get_player(self, player: str) -> 'Player':
-        return self.game.players[player]
+    def get_player(self, source: str) -> 'Player':
+        return self.game.players[source]
+
+    def available_rooms(self, player: 'Player') -> list['Room']:
+        return [room for room in self.game.rooms.values() if room.available(player)]
+
+    def available_skills(self, player: 'Player') -> list['Skill']:
+        return [skill for skill in self.game.skills.values() if skill.available(player)]
+
+    def available_players(self) -> list['Player']:
+        return [player for player in self.game.players.values() if player.available()]
 
 
 class Room:
@@ -101,14 +116,14 @@ class Room:
     allowed_skills: list[str]
     forbidden_skills: list[str]
 
-    def get_room(self, room: str) -> 'Room':
-        return self.game.rooms[room]
-
-    def get_skill(self, skill: str) -> 'Skill':
-        return self.game.skills[skill]
-
-    def get_player(self, player: str) -> 'Player':
-        return self.game.players[player]
+    def available(self, player: 'Player') -> bool:
+        if self.name not in self.game.state.get_room(player.room).connections:
+            return False
+        if self.game.state.rp.value > 0.5 and self.name == 'vents':
+            return False
+        if (lockdown := player.data['lockdown']) and lockdown == self.name:
+            return False
+        return True
 
 
 class Skill:
@@ -121,9 +136,10 @@ class Skill:
     triggers: list[str] = []
     data: dict[str, type] = {}
 
-    async def record(self, source: str, output: io.Output | None = None) -> None:
+    async def record(self, player: 'Player', output: io.Output | None = None) -> None:
         if output is None:
-            output = self.get_player(source).output
+            output = player.output
+        source = player.name
         log_data = LogData(
             self.game.id, source, self.game.state.date, self.game.state.phase, self.game.state.cycle, self.name, output.model_dump_json(), output.reason
         )
@@ -135,88 +151,81 @@ class Skill:
                 dialogue = output.params['dialogue']
                 text = f'[{self.audience}] {source} said: {dialogue}'
             case 'player':
-                player = output.params['player']
-                text = f'[{self.audience}] {source} {self.name} {player}'
+                target = output.params['player']
+                text = f'[{self.audience}] {source} {self.name} {target}'
             case 'choice':
                 choice = output.params['choice']
-                text = f'[{self.audience}] {source} choose {choice}'
+                text = f'[{self.audience}] {source} {self.name} {choice}'
             case 'player_dialogue_pair':
-                player = output.params['player']
+                target = output.params['player']
                 dialogue = output.params['dialogue']
-                text = f'[{self.audience}] {source} said to {player}: {dialogue}'
+                text = f'[{self.audience}] {source} said to {target}: {dialogue}'
             case 'player_choice_pair':
-                player = output.params['player']
+                target = output.params['player']
                 choice = output.params['choice']
-                text = f'[{self.audience}] {source} {choice} {player}'
+                text = f'[{self.audience}] {source} {choice} {target}'
             case _:
                 assert 0, f'Unknown kind {self.kind}'
         log(text)
         match self.audience:
             case 'public':
-                players = list(self.game.players)
+                rivals = self.game.state.available_players()
             case 'room':
-                players = [player for player in self.game.players if self.get_player(player).room == self.get_player(source).room]
+                rivals = [rival for rival in self.game.state.available_players() if rival.room == player.room]
             case 'private':
-                players = []
+                rivals = []
             case _:
                 assert 0, f'Unknown kind {self.kind}'
-        for player in players:
-            self.get_player(player).record.append(text)
+        for rival in rivals:
+            rival.record.append(text)
 
-    def choices(self, source: str) -> list[str]:
+    def players(self, player: 'Player') -> list[str]:
         assert 0, 'Not Implemented'
 
-    def players(self, source: str) -> list[str]:
+    def choices(self, player: 'Player') -> list[str]:
         assert 0, 'Not Implemented'
 
-    def input(self, source: str) -> io.InputOption | None:
+    def input(self, player: 'Player') -> io.InputOption | None:
         match self.kind:
             case 'action':
                 params = {}
             case 'dialogue':
                 params = {'dialogue': io.InputParam(kind='text')}
             case 'player':
-                players = self.players(source)
-                if not players:
+                targets = self.players(player)
+                if not targets:
                     return None
-                params = {'player': io.InputParam(kind='single', candidates=players)}
+                params = {'player': io.InputParam(kind='single', candidates=targets)}
             case 'choice':
-                choices = self.choices(source)
+                choices = self.choices(player)
                 if not choices:
                     return None
                 params = {'choice': io.InputParam(kind='single', candidates=choices)}
             case 'player_dialogue_pair':
-                players = self.players(source)
-                if not players:
+                targets = self.players(player)
+                if not targets:
                     return None
-                params = {'player': io.InputParam(kind='single', candidates=players), 'dialogue': io.InputParam(kind='text')}
+                params = {'player': io.InputParam(kind='single', candidates=targets), 'dialogue': io.InputParam(kind='text')}
             case 'player_choice_pair':
-                players = self.players(source)
-                choices = self.choices(source)
-                if not players or not choices:
+                targets = self.players(player)
+                choices = self.choices(player)
+                if not targets or not choices:
                     return None
-                params = {'player': io.InputParam(kind='single', candidates=players), 'choice': io.InputParam(kind='single', candidates=choices)}
+                params = {'player': io.InputParam(kind='single', candidates=targets), 'choice': io.InputParam(kind='single', candidates=choices)}
             case _:
                 assert 0, f'Unknown kind {self.kind}'
         return io.InputOption(params=params)
 
-    def available(self, source: str) -> bool:
-        if self.consume > self.get_player(source).ap.value:
+    def available(self, player: 'Player') -> bool:
+        if self.name not in player.skills:
+            return False
+        if self.consume > player.ap.value:
             return False
         return True
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        self.get_player(source).ap.consume(self.consume)
-        await self.record(source, output)
-
-    def get_room(self, room: str) -> Room:
-        return self.game.rooms[room]
-
-    def get_skill(self, skill: str) -> 'Skill':
-        return self.game.skills[skill]
-
-    def get_player(self, player: str) -> 'Player':
-        return self.game.players[player]
+    async def verdict(self, player: 'Player', output: io.Output | None = None, **kwargs) -> None:
+        player.ap.consume(self.consume)
+        await self.record(player, output)
 
 
 @dataclass
@@ -251,6 +260,7 @@ class Player:
         self.incubation: int = 0
         self.data: dict[str, Any] = {}
         self.output: io.Output = self.IDLE
+        self.ending: str = ''
 
     def init(self) -> None:
         for skill in self.game.skills.values():
@@ -262,7 +272,7 @@ class Player:
 \tIt's day {self.game.state.date}, phase {self.game.state.phase}, cycle {self.game.state.cycle}.
 \tYou are {self.name}, a {self.role} ({self.species}).
 \tYou have {self.ap.value}/{self.ap.max} AP.
-\tYou are with {[player.name for player in self.game.players.values() if player != self and player.room == self.room]} in room {self.room}.\
+\tYou are with {[rival.name for rival in self.game.state.available_players() if rival != self and rival.room == self.room]} in room {self.room}.\
 """
 
     def get_log(self) -> str:
@@ -289,20 +299,29 @@ class Player:
             self.output = output
         return output
 
+    def available(self) -> bool:
+        if not self.life:
+            return False
+        return True
+
     async def verdict(self) -> None:
-        if self.output == self.IDLE:
+        output = self.output
+        if output == self.IDLE:
             return
-        skill = self.get_skill(self.output.skill)
+        skill = self.game.state.get_skill(output.skill)
         skill_priority = skill.priority
-        players = self.game.players
-        while any(self.get_skill(player.output.skill).priority < skill_priority for player in players.values() if player.output != player.IDLE):
+        while any(
+            self.game.state.get_skill(rival.output.skill).priority < skill_priority
+            for rival in self.game.state.available_players()
+            if rival.output != rival.IDLE
+        ):
             await asyncio.sleep(1)
-        await skill.verdict(self.name)
+        await skill.verdict(self)
         self.output = self.IDLE
 
     async def action(self) -> None:
-        skills = [skill for skill in self.skills if self.get_skill(skill).available(self.name)]
-        input_ = io.Input(options={skill: option for skill in skills if (option := self.get_skill(skill).input(self.name)) is not None})
+        skills = [skill for skill in self.game.state.available_skills(self) if not isinstance(skill, PassiveSkill)]
+        input_ = io.Input(options={skill.name: option for skill in skills if (option := skill.input(self)) is not None})
         await self.get_output(input_)
 
     async def speech(self) -> None:
@@ -317,14 +336,12 @@ class Player:
     async def release(self, target: str) -> None:
         ...
 
-    def get_room(self, room: str) -> Room:
-        return self.game.rooms[room]
-
-    def get_skill(self, skill: str) -> Skill:
-        return self.game.skills[skill]
-
-    def get_player(self, player: str) -> 'Player':
-        return self.game.players[player]
+    def settlement(self) -> None:
+        self.ap.refresh()
+        if self.incubation:
+            self.incubation += 1
+        if self.incubation >= INCUBATE:
+            self.species = 'symbiont'
 
 
 CoreGame: TypeAlias = Game[Server, Database, State, Room, Skill, Player]
@@ -373,30 +390,28 @@ class Vents(Room):
 
 
 class GeneralSkill(Skill):
-    def available(self, source: str) -> bool:
+    def available(self, player: Player) -> bool:
         if self.game.state.phase != 'action':
             return False
-        player = self.get_player(source)
-        room = self.get_room(player.room)
+        room = self.game.state.get_room(player.room)
         if self.name in room.forbidden_skills:
             return False
-        return super().available(source)
+        return super().available(player)
 
 
 class SpecialSkill(Skill):
-    def available(self, source: str) -> bool:
+    def available(self, player: Player) -> bool:
         if self.game.state.phase != 'action':
             return False
-        player = self.get_player(source)
-        room = self.get_room(player.room)
+        room = self.game.state.get_room(player.room)
         if self.name not in room.allowed_skills:
             return False
-        return super().available(source)
+        return super().available(player)
 
 
 class PassiveSkill(Skill):
-    def available(self, source: str) -> bool:
-        return False
+    def available(self, player: Player) -> bool:
+        return super().available(player)
 
 
 class Rest(GeneralSkill):
@@ -413,29 +428,21 @@ class Move(GeneralSkill):
     kind: str = 'choice'
     priority: int = 2
     consume: int = 0
-    data: dict[str, type] = {'track': list[str], 'last_track': list[str]}
+    data: dict[str, type] = {'track': list[str], 'last_track': list[str], 'lockdown': str}
 
-    def available(self, source) -> bool:
-        if source in self.game.quarantiners:
+    def available(self, player: Player) -> bool:
+        if player.name in self.game.quarantiners:
             return False
-        return super().available(source)
+        return super().available(player)
 
-    def choices(self, source: str) -> list[str]:
-        player = self.get_player(source)
-        room = self.get_room(player.room)
-        rooms = [self.get_room(connection).name for connection in room.connections]
-        if self.game.state.rp.value > 0.5 and 'vents' in rooms:
-            rooms.remove('vents')
-        return rooms
+    def choices(self, player: Player) -> list[str]:
+        return [room.name for room in self.game.state.available_rooms(player)]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         last_room = player.room
         player.room = player.output.params['choice']
-        if last_room == 'vents' or player.room == 'vents':
-            pass
-        else:
+        if last_room != 'vents' and player.room != 'vents':
             player.data['track'].append(f'{last_room} -> {player.room}')
         if self.game.state.cycle == self.game.ROUNDS:
             player.data['last_track'] = player.data['track']
@@ -457,9 +464,8 @@ class Whisper(GeneralSkill):
     priority: int = 1
     consume: int = 1
 
-    def players(self, source: str) -> list[str]:
-        player = self.get_player(source)
-        return [pl for pl in self.game.players if self.get_player(pl).room == player.room]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players() if rival.room == player.room]
 
 
 class Boost(GeneralSkill):
@@ -469,14 +475,13 @@ class Boost(GeneralSkill):
     priority: int = 1
     consume: int = 1
 
-    def available(self, source) -> bool:
-        if self.get_player(source).room == 'lab' and self.game.state.rp.value <= 0.5:
+    def available(self, player: Player) -> bool:
+        if player.room == 'lab' and self.game.state.rp.value <= 0.5:
             return False
-        return super().available(source)
+        return super().available(player)
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         if player.room == 'engine':
             await self.game.state.rp.alter(0.05)
         elif player.room == 'lab':
@@ -490,12 +495,11 @@ class Sabotage(GeneralSkill):
     priority: int = 1
     consume: int = 1
 
-    def choices(self, source: str) -> list[str]:
+    def choices(self, player: Player) -> list[str]:
         return ['RP', 'PP']
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         choice = player.output.params['choice']
         if choice == 'RP':
             await self.game.state.rp.alter(-0.05)
@@ -509,22 +513,23 @@ class Monitor(GeneralSkill):
     kind: str = 'player'
     priority: int = 1
     consume: int = 1
-    data: dict[str, type] = {'mask_track': bool}
+    data: dict[str, type] = {'last_track': list[str], 'mask_track': bool}
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
-        if target.data['mask_track']:
-            track = random.choice([pl.data['last_track'] for pl in self.game.players.values()])
-            target.data['mask_track'] = False
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
+        if rival.data['mask_track']:
+            rival2 = random.choice(self.game.state.available_players())
+            track = rival2.data['last_track']
+            rival.data['mask_track'] = False
         else:
-            track = target.data['last_track']
+            track = rival.data['last_track']
         track_text = ', '.join(track)
-        player.record.append(f"[system] {target.name}'s track: {track_text}")
+        player.record.append(f"[system] {rival.name}'s track: {track_text}")
 
 
 class Escape(GeneralSkill):
@@ -534,12 +539,19 @@ class Escape(GeneralSkill):
     priority: int = 3
     consume: int = 3
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
+    def available(self, player: Player) -> bool:
+        rivals = [rival for rival in self.game.state.available_players() if rival.room == player.room]
+        if rivals:
+            return False
+        return super().available(player)
+
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         await self.game.state.rp.alter(-0.3)
         self.game.state.rp.alter_max(-0.3)
         player.life = False
+        if self.game.state.rp.value > 0:
+            player.ending = 'major win'
 
 
 class FinalCommand(SpecialSkill):
@@ -549,16 +561,16 @@ class FinalCommand(SpecialSkill):
     priority: int = 1
     consume: int = 0
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players if self.get_player(player).life]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
-        target.life = False
-        for pl in self.game.players.values():
-            pl.record.append(f'[system] Captain {player.name} permanently isolates {target.name}')
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
+        rival.life = False
+        for rival2 in self.game.state.available_players():
+            rival2.record.append(f'[system] Captain {player.name} permanently isolates {target}')
 
 
 class Repair(SpecialSkill):
@@ -568,8 +580,8 @@ class Repair(SpecialSkill):
     priority: int = 1
     consume: int = 2
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         await self.game.state.rp.alter(0.2)
 
 
@@ -585,8 +597,8 @@ class Program(SpecialSkill):
             return False
         return super().available(source)
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         await self.game.state.pp.alter(0.15)
 
 
@@ -598,26 +610,22 @@ class Inspect(SpecialSkill):
     consume: int = 2
     data: dict[str, type] = {'mask_inspect': bool}
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
-        species = target.species
-        incubation = target.incubation
-        if species in ['human', 'ai']:
-            if incubation > 0:
-                infected = True
-            else:
-                infected = False
-        else:
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
+        species = rival.species
+        if species == 'symbiont' or rival.incubation:
             infected = True
-        if target.data['mask_inspect']:
+        else:
+            infected = False
+        if rival.data['mask_inspect']:
             infected = not infected
-            target.data['mask_inspect'] = False
-        player.record.append(f"[system] {target.name} is {'not' if not infected else ''} infected")
+            rival.data['mask_inspect'] = False
+        player.record.append(f"[system] {target} is {'not' if not infected else ''} infected")
 
 
 class Purge(SpecialSkill):
@@ -627,34 +635,27 @@ class Purge(SpecialSkill):
     priority: int = 1
     consume: int = 2
 
-    def players(self, source: str) -> list[str]:
-        player = self.get_player(source)
-        return [pl for pl in self.game.players if self.get_player(pl).room == player.room]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players() if rival.room == player.room]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
-        if target.incubation <= 0:
-            pass
-        elif target.incubation <= 3:
-            target.incubation = 0
-        else:
-            pass
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
+        rival.incubation = 0
 
 
 class Announce(SpecialSkill):
     name: str = 'announce'
-    audience: str = 'public'
+    audience: str = 'private'
     kind: str = 'dialogue'
     priority: int = 1
     consume: int = 1
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        for pl in self.game.players.values():
-            pl.record.append(f"[system] Operator's message: {player.output.params['dialogue']}")
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        for rival in self.game.state.available_players():
+            rival.record.append(f"[system] Operator's message: {player.output.params['dialogue']}")
 
 
 class Assimilate(SpecialSkill):
@@ -664,12 +665,13 @@ class Assimilate(SpecialSkill):
     priority: int = 3
     consume: int = 3
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        for pl in self.game.players.values():
-            if pl.room == player.room and pl.species == 'human' and not pl.incubation:
-                pl.incubation += 1
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        for rival in self.game.state.available_players():
+            if rival.room != player.room:
+                return
+            if rival.species == 'human' and not rival.incubation:
+                rival.incubation += 1
 
 
 class Falsify(SpecialSkill):
@@ -680,18 +682,18 @@ class Falsify(SpecialSkill):
     consume: int = 2
     data: dict[str, type] = {'mask_track': bool, 'mask_inspect': bool}
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    def choices(self, source: str) -> list[str]:
+    def choices(self, player: Player) -> list[str]:
         return ['track', 'inspect']
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
         choice = player.output.params['choice']
-        target.data['mask_' + choice] = True
+        rival.data['mask_' + choice] = True
 
 
 class Overload(SpecialSkill):
@@ -701,12 +703,11 @@ class Overload(SpecialSkill):
     priority: int = 1
     consume: int = 2
 
-    def choices(self, source: str) -> list[str]:
+    def choices(self, player: Player) -> list[str]:
         return ['RP', 'PP']
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         choice = player.output.params['choice']
         if choice == 'RP':
             await self.game.state.rp.alter(-0.2)
@@ -722,21 +723,21 @@ class Lockdown(SpecialSkill):
     consume: int = 2
     data: dict[str, type] = {'lockdown': str}
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    def choices(self, source: str) -> list[str]:
+    def choices(self, player: Player) -> list[str]:
         return [room for room in self.game.rooms if room != 'dorms']
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
         choice = player.output.params['choice']
-        target.data['lockdown'] = choice
+        rival.data['lockdown'] = choice
 
 
-class Administrator(SpecialSkill):
+class Administrator(PassiveSkill):
     name: str = 'administrator'
     audience: str = 'private'
     kind: str = 'choice'
@@ -745,13 +746,12 @@ class Administrator(SpecialSkill):
     triggers: list[str] = ['rp_changed']
     data: dict[str, type] = {'administrator': bool}
 
-    def choices(self, source: str) -> list[str]:
+    def choices(self, player: Player) -> list[str]:
         return ['block', 'allow']
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         assert output is not None
-        player = self.get_player(source)
         choice = output.params['choice']
         if choice == 'block':
             self.game.state.rp.value = kwargs['old']
@@ -766,14 +766,13 @@ class LayLow(PassiveSkill):
     consume: int = 1
     data: dict[str, type] = {'lay_low': bool}
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         assert output is not None
-        player = self.get_player(source)
         player.ap.value = 0
-        self.game.quarantiners.remove(source)
-        for pl in self.game.players.values():
-            pl.record.append(f'[system] {source} is a Survivor.')
+        self.game.quarantiners.remove(player.name)
+        for rival in self.game.state.available_players():
+            rival.record.append(f'[system] {player.name} is a Survivor.')
 
 
 class LastConfession(PassiveSkill):
@@ -784,17 +783,17 @@ class LastConfession(PassiveSkill):
     consume: int = 0
     data: dict[str, type] = {'last_confession': bool}
 
-    def players(self, source: str) -> list[str]:
-        return [player for player in self.game.players]
+    def players(self, player: Player) -> list[str]:
+        return [rival.name for rival in self.game.state.available_players()]
 
-    async def verdict(self, source: str, output: io.Output | None = None, **kwargs) -> None:
-        await super().verdict(source, output, **kwargs)
+    async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
+        await super().verdict(player, output, **kwargs)
         assert output is not None
-        player = self.get_player(source)
-        target = self.game.players[player.output.params['player']]
-        for pl in self.game.players.values():
-            pl.record.append(f'[system] {source} is a Redeemer.')
-            pl.record.append(f'[system] {target.name} is a {NotImplemented}.')
+        target = player.output.params['player']
+        rival = self.game.state.get_player(target)
+        for rival2 in self.game.state.available_players():
+            rival2.record.append(f'[system] {player.name} is a Redeemer.')
+            rival2.record.append(f'[system] {target} is a {rival.species}.')
 
 
 class Captain(Player):

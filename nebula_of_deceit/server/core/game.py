@@ -74,39 +74,41 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
             await asyncio.gather(*coros)
             await self.verdict()
 
+    def settlement(self) -> None:
+        for player in self.players.values():
+            player.settlement()
+
     async def phase(self) -> None:
         match self.state.phase:
             case 'action':
-                if self.state.cycle <= self.ROUNDS:
-                    await self.action()
+                await self.action()
+                self.state.cycle += 1
+                if self.state.cycle > self.ROUNDS:
+                    self.state.cycle = 1
+                    self.state.phase = 'speech'
             case 'speech':
                 await self.speech()
+                self.state.phase = 'nominate'
             case 'nominate':
                 await self.nominate()
+                self.state.phase = 'vote'
             case 'vote':
                 await self.vote()
+                self.state.phase = 'release'
             case 'release':
                 await self.release()
 
     async def loop(self) -> None:
-        await self.phase()
-        match self.state.phase:
-            case 'action':
-                if self.state.cycle < self.ROUNDS:
-                    self.state.cycle += 1
-                else:
-                    self.state.cycle = 1
-                    self.state.phase = 'speech'
-            case 'speech':
-                self.state.phase = 'nominate'
-            case 'nominate':
-                self.state.phase = 'vote'
-            case 'vote':
-                self.state.phase = 'release'
-            case 'release':
-                self.state.phase = 'action'
+        while True:
+            await self.phase()
+            if self.state:
+                break
+            elif self.phase == 'release':
+                self.settlement()
+                self.phase == 'action'
                 self.state.date += 1
-        await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
+                await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
+                break
 
     async def loops(self) -> None:
         while not self.state:
