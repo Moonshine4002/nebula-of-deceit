@@ -44,39 +44,44 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
             names.remove(name)
         mod.load_mod(self, users)
 
+    def available_players(self) -> list[TPlayer]:
+        return [player for player in self.players.values() if player.available()]
+
+    def wake(self) -> None:
+        self.state.wake()
+
+    def sleep(self) -> None:
+        self.state.sleep()
+
     async def verdict(self) -> None:
-        coros = [player.verdict() for player in self.players.values()]
+        coros = [player.verdict() for player in self.available_players()]
         await asyncio.gather(*coros)
 
     async def action(self) -> None:
-        coros = [player.action() for player in self.players.values()]
+        coros = [player.action() for player in self.available_players()]
         await asyncio.gather(*coros)
         await self.verdict()
 
     async def speech(self) -> None:
-        coros = [player.speech() for player in self.players.values()]
+        coros = [player.speech() for player in self.available_players()]
         await asyncio.gather(*coros)
         await self.verdict()
 
     async def nominate(self) -> None:
-        coros = [player.nominate() for player in self.players.values()]
+        coros = [player.nominate() for player in self.available_players()]
         await asyncio.gather(*coros)
         await self.verdict()
 
     async def vote(self) -> None:
-        coros = [player.vote() for player in self.players.values()]
+        coros = [player.vote() for player in self.available_players()]
         await asyncio.gather(*coros)
         await self.verdict()
 
     async def release(self) -> None:
         for target in self.quarantiners:
-            coros = [source.release(target) for source in self.players.values()]
+            coros = [source.release(target) for source in self.available_players()]
             await asyncio.gather(*coros)
             await self.verdict()
-
-    def settlement(self) -> None:
-        for player in self.players.values():
-            player.settlement()
 
     async def phase(self) -> None:
         match self.state.phase:
@@ -99,16 +104,17 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
                 await self.release()
 
     async def loop(self) -> None:
-        while True:
+        self.wake()
+        while not self.state:
             await self.phase()
-            if self.state:
-                break
-            elif self.phase == 'release':
-                self.settlement()
-                self.phase == 'action'
+            await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
+            if self.state.phase == 'release':
+                self.state.phase = 'action'
                 self.state.date += 1
-                await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
                 break
+        else:
+            return
+        self.sleep()
 
     async def loops(self) -> None:
         while not self.state:

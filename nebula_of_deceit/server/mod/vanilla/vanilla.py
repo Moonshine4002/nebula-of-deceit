@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass
 import random
 from typing import Any, TypeAlias
@@ -65,6 +66,7 @@ class State:
         self.cycle = 1
         self.rp = Progress(self, 0.5)
         self.pp = Progress(self)
+        self.malfunction = ''
 
     def __bool__(self) -> bool:
         self.rp.clamp()
@@ -78,6 +80,33 @@ class State:
         if all(player.species != 'symbiont' for player in self.available_players()):
             return True
         return False
+
+    def wake(self) -> None:
+        if self.rp.value <= 0.5:
+            rooms = list(self.game.rooms)
+            rooms.remove('dorms')
+            self.malfunction = random.choice(rooms)
+            self.system_boardcast(f'The room {self.malfunction} is experiencing a malfunction.')
+        for player in self.available_players():
+            if player.role != 'ai':
+                continue
+            self.system_unicast(f'RP: {self.rp.value}, PP: {self.pp.value}.', player)
+
+    def sleep(self) -> None:
+        for player in self.available_players():
+            player.ap.refresh()
+            if player.incubation:
+                player.incubation += 1
+            if player.incubation >= INCUBATE:
+                player.species = 'symbiont'
+
+            player.data['lockdown'] = player.data['next_lockdown']
+            player.data['next_lockdown'] = ''
+            player.data['last_track'] = player.data['track']
+            player.data['track'] = []
+            player.data['mask_track'] = False
+            player.data['mask_inspect'] = False
+            player.data['administrator'] = True
 
     async def trigger(self, event: str, **kwargs) -> None:
         for player in self.available_players():
@@ -108,6 +137,13 @@ class State:
     def available_players(self) -> list['Player']:
         return [player for player in self.game.players.values() if player.available()]
 
+    def system_boardcast(self, message: str):
+        for player in self.available_players():
+            player.record.append(f'[system] {message}')
+
+    def system_unicast(self, message: str, player: 'Player'):
+        player.record.append(f'[system] {message}')
+
 
 class Room:
     game: 'CoreGame'
@@ -120,6 +156,8 @@ class Room:
         if self.name not in self.game.state.get_room(player.room).connections:
             return False
         if self.game.state.rp.value > 0.5 and self.name == 'vents':
+            return False
+        if self.game.state.malfunction == self.name:
             return False
         if (lockdown := player.data['lockdown']) and lockdown == self.name:
             return False
@@ -134,7 +172,7 @@ class Skill:
     priority: int
     consume: int
     triggers: list[str] = []
-    data: dict[str, type] = {}
+    data: dict[str, Any] = {}
 
     async def record(self, player: 'Player', output: io.Output | None = None) -> None:
         if output is None:
@@ -264,8 +302,8 @@ class Player:
 
     def init(self) -> None:
         for skill in self.game.skills.values():
-            for name, type_ in skill.data.items():
-                self.data[name] = type_()
+            for name, data in skill.data.items():
+                self.data[name] = copy(data)
 
     def get_info(self) -> str:
         return f"""\
@@ -335,13 +373,6 @@ class Player:
 
     async def release(self, target: str) -> None:
         ...
-
-    def settlement(self) -> None:
-        self.ap.refresh()
-        if self.incubation:
-            self.incubation += 1
-        if self.incubation >= INCUBATE:
-            self.species = 'symbiont'
 
 
 CoreGame: TypeAlias = Game[Server, Database, State, Room, Skill, Player]
@@ -428,7 +459,7 @@ class Move(GeneralSkill):
     kind: str = 'choice'
     priority: int = 2
     consume: int = 0
-    data: dict[str, type] = {'track': list[str], 'last_track': list[str], 'lockdown': str}
+    data: dict[str, Any] = {'track': [], 'last_track': []}
 
     def available(self, player: Player) -> bool:
         if player.name in self.game.quarantiners:
@@ -444,9 +475,6 @@ class Move(GeneralSkill):
         player.room = player.output.params['choice']
         if last_room != 'vents' and player.room != 'vents':
             player.data['track'].append(f'{last_room} -> {player.room}')
-        if self.game.state.cycle == self.game.ROUNDS:
-            player.data['last_track'] = player.data['track']
-            player.data['track'] = []
 
 
 class Broadcast(GeneralSkill):
@@ -513,7 +541,7 @@ class Monitor(GeneralSkill):
     kind: str = 'player'
     priority: int = 1
     consume: int = 1
-    data: dict[str, type] = {'last_track': list[str], 'mask_track': bool}
+    data: dict[str, Any] = {'last_track': [], 'mask_track': False}
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -560,6 +588,12 @@ class FinalCommand(SpecialSkill):
     kind: str = 'player'
     priority: int = 1
     consume: int = 0
+    data: dict[str, Any] = {'final_command': True}
+
+    def available(self, player: Player) -> bool:
+        if not player.data['final_command']:
+            return False
+        return super().available(player)
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -569,6 +603,7 @@ class FinalCommand(SpecialSkill):
         target = player.output.params['player']
         rival = self.game.state.get_player(target)
         rival.life = False
+        player.data['final_command'] = False
         for rival2 in self.game.state.available_players():
             rival2.record.append(f'[system] Captain {player.name} permanently isolates {target}')
 
@@ -608,7 +643,7 @@ class Inspect(SpecialSkill):
     kind: str = 'player'
     priority: int = 1
     consume: int = 2
-    data: dict[str, type] = {'mask_inspect': bool}
+    data: dict[str, Any] = {'mask_inspect': False}
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -680,7 +715,7 @@ class Falsify(SpecialSkill):
     kind: str = 'player_choice_pair'
     priority: int = 1
     consume: int = 2
-    data: dict[str, type] = {'mask_track': bool, 'mask_inspect': bool}
+    data: dict[str, Any] = {'mask_track': False, 'mask_inspect': False}
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -721,7 +756,7 @@ class Lockdown(SpecialSkill):
     kind: str = 'player_choice_pair'
     priority: int = 1
     consume: int = 2
-    data: dict[str, type] = {'lockdown': str}
+    data: dict[str, Any] = {'lockdown': '', 'next_lockdown': ''}
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -734,7 +769,7 @@ class Lockdown(SpecialSkill):
         target = player.output.params['player']
         rival = self.game.state.get_player(target)
         choice = player.output.params['choice']
-        rival.data['lockdown'] = choice
+        rival.data['next_lockdown'] = choice
 
 
 class Administrator(PassiveSkill):
@@ -744,7 +779,12 @@ class Administrator(PassiveSkill):
     priority: int = 1
     consume: int = 0
     triggers: list[str] = ['rp_changed']
-    data: dict[str, type] = {'administrator': bool}
+    data: dict[str, Any] = {'administrator': True}
+
+    def available(self, player: Player) -> bool:
+        if not player.data['administrator']:
+            return False
+        return super().available(player)
 
     def choices(self, player: Player) -> list[str]:
         return ['block', 'allow']
@@ -764,13 +804,19 @@ class LayLow(PassiveSkill):
     kind: str = 'action'
     priority: int = 1
     consume: int = 1
-    data: dict[str, type] = {'lay_low': bool}
+    data: dict[str, Any] = {'lay_low': True}
+
+    def available(self, player: Player) -> bool:
+        if not player.data['lay_low']:
+            return False
+        return super().available(player)
 
     async def verdict(self, player: Player, output: io.Output | None = None, **kwargs) -> None:
         await super().verdict(player, output, **kwargs)
         assert output is not None
         player.ap.value = 0
         self.game.quarantiners.remove(player.name)
+        player.data['lay_low'] = False
         for rival in self.game.state.available_players():
             rival.record.append(f'[system] {player.name} is a Survivor.')
 
@@ -781,7 +827,12 @@ class LastConfession(PassiveSkill):
     kind: str = 'player'
     priority: int = 1
     consume: int = 0
-    data: dict[str, type] = {'last_confession': bool}
+    data: dict[str, Any] = {'last_confession': True}
+
+    def available(self, player: Player) -> bool:
+        if not player.data['last_confession']:
+            return False
+        return super().available(player)
 
     def players(self, player: Player) -> list[str]:
         return [rival.name for rival in self.game.state.available_players()]
@@ -791,6 +842,7 @@ class LastConfession(PassiveSkill):
         assert output is not None
         target = player.output.params['player']
         rival = self.game.state.get_player(target)
+        player.data['last_confession'] = False
         for rival2 in self.game.state.available_players():
             rival2.record.append(f'[system] {player.name} is a Redeemer.')
             rival2.record.append(f'[system] {target} is a {rival.species}.')

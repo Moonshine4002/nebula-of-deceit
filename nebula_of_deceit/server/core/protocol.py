@@ -13,6 +13,12 @@ class State(Protocol):
     def __bool__(self) -> bool:
         ...
 
+    def wake(self) -> None:
+        ...
+
+    def sleep(self) -> None:
+        ...
+
 
 class Room(Protocol):
     name: str
@@ -43,6 +49,9 @@ class Player(Protocol):
     def get_log(self) -> str:
         ...
 
+    def available(self) -> bool:
+        ...
+
     async def verdict(self) -> None:
         ...
 
@@ -59,9 +68,6 @@ class Player(Protocol):
         ...
 
     async def release(self, target: str) -> None:
-        ...
-
-    def settlement(self) -> None:
         ...
 
 
