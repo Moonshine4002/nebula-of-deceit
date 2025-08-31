@@ -21,7 +21,6 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
     rooms: dict[str, TRoom]
     skills: dict[str, TSkill]
     players: dict[str, TPlayer]
-    quarantiners: list[str]
 
     async def init(self, server: TServer, database: TDatabase) -> None:
         await super().init(server, database)
@@ -67,21 +66,10 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
         await asyncio.gather(*coros)
         await self.verdict()
 
-    async def nominate(self) -> None:
-        coros = [player.nominate() for player in self.available_players()]
-        await asyncio.gather(*coros)
-        await self.verdict()
-
     async def vote(self) -> None:
         coros = [player.vote() for player in self.available_players()]
         await asyncio.gather(*coros)
         await self.verdict()
-
-    async def release(self) -> None:
-        for target in self.quarantiners:
-            coros = [source.release(target) for source in self.available_players()]
-            await asyncio.gather(*coros)
-            await self.verdict()
 
     async def phase(self) -> None:
         match self.state.phase:
@@ -93,22 +81,17 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
                     self.state.phase = 'speech'
             case 'speech':
                 await self.speech()
-                self.state.phase = 'nominate'
-            case 'nominate':
-                await self.nominate()
                 self.state.phase = 'vote'
             case 'vote':
                 await self.vote()
-                self.state.phase = 'release'
-            case 'release':
-                await self.release()
+                self.state.phase = 'sleep'
 
     async def loop(self) -> None:
         self.wake()
         while not self.state:
             await self.phase()
             await self.database.game_update_time(self.id, self.state.date, self.state.phase, self.state.cycle)
-            if self.state.phase == 'release':
+            if self.state.phase == 'sleep':
                 self.state.phase = 'action'
                 self.state.date += 1
                 break

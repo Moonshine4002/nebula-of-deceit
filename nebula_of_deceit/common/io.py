@@ -91,13 +91,14 @@ def prompt(input: Input) -> str:
                 params[name] = '<text>'
             else:
                 raise ValueError(f'Unknown param kind {param.kind}')
-        output: dict[str, str | dict[str, str]] = {'reason': 'reason', 'skill': skill, 'params': params}
+        output: dict[str, str | dict[str, str]] = {'reason': '<reason>', 'skill': skill, 'params': params}
         outputs.append(output)
-    return (
-        '\n'.join(str(output).replace("'", '"') for output in outputs)
-        + """
+    skills_text = '\n'.join(f'\t{output}'.replace("'", '"') for output in outputs)
+    return f"""\
 Note:
-- Choose ONLY ONE skill option from the list above and fill it with actual values.
+- Choose ONLY ONE json format below and fill it with actual values.
+{skills_text}
 - reason = Your private reasoning (not visible to players): \
-analyze situation, infer identities, explain strategy, predict risks."""
-    )
+analyze situation, infer identities, explain strategy, predict risks.
+- skill: do not change this field.\
+"""

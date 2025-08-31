@@ -42,6 +42,10 @@ class Player(Protocol):
     role: str
     room: str
     skills: list[str]
+    incubation: int
+    quarantine: int
+    ending: str
+    score: int
 
     def get_info(self) -> str:
         ...
@@ -61,13 +65,7 @@ class Player(Protocol):
     async def speech(self) -> None:
         ...
 
-    async def nominate(self) -> None:
-        ...
-
     async def vote(self) -> None:
-        ...
-
-    async def release(self, target: str) -> None:
         ...
 
 
@@ -146,7 +144,6 @@ class Game(protocol.Game[TServer, TDatabase], Protocol[TServer, TDatabase, TStat
     rooms: dict[str, TRoom]
     skills: dict[str, TSkill]
     players: dict[str, TPlayer]
-    quarantiners: list[str]
 
     async def init(self, server: TServer, database: TDatabase) -> None:
         ...

@@ -34,8 +34,17 @@ async def ai(game: Game, player: Player, input_: io.Input) -> io.Output:
             if errors == 3:
                 raise ValueError(f'Error count exceeds {errors}')
             log(f'Error: {e}')
-            messages.append({'role': 'assistant', 'content': content})
-            messages.append({'role': 'system', 'content': f'You output in wrong format, please respond to the request above again... Error: {e}'})
+            messages.append(
+                {
+                    'role': 'system',
+                    'content': f"""\
+Invalid example:
+{content}
+Reason:
+{e}\
+""",
+                }
+            )
         else:
             break
     return output
@@ -49,7 +58,7 @@ prompt_frame = """\
 # Prompt
 You are playing a game called Nebula of Deceit, \
 with the rulebook above and other information below. \
-Now you should choose one skill from the skill list, \
+Now you should choose one available action, \
 Try your best to win the game.
 
 ## Tips
