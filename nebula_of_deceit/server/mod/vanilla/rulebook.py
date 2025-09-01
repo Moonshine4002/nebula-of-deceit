@@ -20,31 +20,33 @@ A desperate game of survival, deception, and redemption unfolds in the endless d
 - **Evacuation Ending** (Individual +1): When any player successfully executes the [Escape Protocol] and survives. Note: The Captain, AI, Redeemer and any symbiote cannot achieve the Evacuation Ending.
 
 ### Human Faction (6 players)
-- **Scientific Victory (+3)**: When Protocol Progress (PP) reaches 100% and Repair Progress (RP) is above 50%.
+- **Go home (+2)**: When Repair Progress (RP) is above 50% after 8 days.
+- **Scientific Victory (+3)**: When Protocol Progress (PP) reaches 100%.
 - **Military Victory (+3)**: When all Symbiote players are either temporarily or permanently isolated.
 - **Evacuation Victory (+1)**: When the last surviving Human player successfully executes the [Escape Protocol] and evacuates. Note: The Captain cannot achieve this ending.
 - **Conversion Ending (+1)**: When a player is converted and the Symbiote faction wins. Note: The Captain cannot achieve this ending and will self-isolate just before full conversion.
-- **Failure (-1)**: In all other cases.
+- **Failure (-3)**: In all other cases.
 
 ### Symbiote Faction (3 players)
+- **New home (+2)**: When Repair Progress (RP) is not above 50% after 8 days.
 - **Conquest Victory (+3)**: When all surviving Human players are fully converted (AI cannot be infected).
-- **Failure (-1)**: In all other cases.
+- **Failure (-3)**: In all other cases.
 
 ### Third-Party Factions
 
 #### Guardian AI
-- **Sample Delivery (+3)**: When the game ends, RP >= 50% and PP < 100% (the sample reaches Earth, but has not been purged).
-- **Ship Preservation (+1)**: When the game ends, RP >= 50% and PP = 100% (the sample is not delivered, but the ship is intact).
-- **Failure (-1)**: In all other cases.
+- **Sample Delivery (+3)**: When the game ends, RP > 50% and PP < 100% (the sample reaches Earth, but has not been purged).
+- **Ship Preservation (+1)**: When the game ends, RP > 50% and PP = 100% (the sample is not delivered, but the ship is intact).
+- **Failure (-3)**: In all other cases.
 
 #### Survivor (Human Identity)
 - **Survival Ending (+3)**: When the game ends, the Survivor successfully executes the [Escape Protocol] and evacuates.
 - **Conversion Ending (+1)**: When converted and the Symbiote faction wins.
-- **Failure (-1)**: In all other cases.
+- **Failure (-3)**: In all other cases.
 
 #### Redeemer (Human Identity)
-- **Watcher Ending (+3)**: Survives and is not converted when the game ends.
-- **Failure (-1)**: In all other cases.
+- **Watcher Ending (+3)**: Not converted when the game ends.
+- **Failure (-3)**: In all other cases.
 
 ### Victory Priority:
 - Endings related to RP and PP are prioritized over faction victories, which are prioritized over individual endings.

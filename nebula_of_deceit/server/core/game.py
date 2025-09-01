@@ -100,6 +100,10 @@ class Game(game.Game[TServer, TDatabase], Generic[TServer, TDatabase, TState, TR
         self.sleep()
 
     async def loops(self) -> None:
+        for player in self.players.values():
+            await self.database.user_update_start(player.name)
         while not self.state:
             await self.loop()
         await self.database.game_update_finish(self.id)
+        for player in self.players.values():
+            await self.database.user_update_finish(player.name, player.score)
